@@ -28,6 +28,7 @@ select{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);b
 <div class="card">
   <button class="main" id="conn">连接设备</button>
   <p id="st">未连接。请用支持 Web Bluetooth 的浏览器（如 Bluefy）打开。</p>
+  <label class="note"><input type="checkbox" id="all"> 列出所有蓝牙设备（搜不到 QCSW 时勾选）</label>
 </div>
 
 <div class="card">
@@ -88,20 +89,38 @@ async function stopAll(){
   }catch(e){ st('停止失败：'+e.message); }
 }
 
+const SVC='00001000-0000-1000-8000-00805f9b34fb';
+const WR='00001001-0000-1000-8000-00805f9b34fb';
+const NT='00001002-0000-1000-8000-00805f9b34fb';
+const em=e=>(e&&(e.message||e.name))||String(e)||'未知错误';
+
 $('conn').onclick=async()=>{
-  if(!navigator.bluetooth){st('这个浏览器不支持 Web Bluetooth，请换 Bluefy。');return;}
+  let step='检查浏览器';
   try{
-    dev=await navigator.bluetooth.requestDevice({
-      filters:[{namePrefix:'QCSW'}], optionalServices:[0x1000]});
+    if(!navigator.bluetooth){st('这个浏览器不支持 Web Bluetooth，请换 Bluefy。');return;}
+    if(dev&&dev.gatt&&dev.gatt.connected){ try{dev.gatt.disconnect();}catch(e){} }
+    step='选择设备';
+    const all=$('all').checked;
+    dev=await navigator.bluetooth.requestDevice(all
+      ? {acceptAllDevices:true, optionalServices:[SVC]}
+      : {filters:[{namePrefix:'QCSW'}], optionalServices:[SVC]});
     dev.addEventListener('gattserverdisconnected',()=>{ch=null;st('已断开');});
+    step='连接 GATT';
+    st('正在连接…');
     const s=await dev.gatt.connect();
-    const svc=await s.getPrimaryService(0x1000);
-    ch=await svc.getCharacteristic(0x1001);
-    // 原 App 连接后会先订阅通知特征 0x1002
-    try{ const n=await svc.getCharacteristic(0x1002); await n.startNotifications(); }catch(e){}
+    step='获取服务 0x1000';
+    const svc=await s.getPrimaryService(SVC);
+    step='获取写入特征 0x1001';
+    ch=await svc.getCharacteristic(WR);
+    step='订阅通知 0x1002（可忽略）';
+    try{ const n=await svc.getCharacteristic(NT); await n.startNotifications(); }catch(e){}
+    step='发送停止帧';
     await stopAll();
-    st('已连接：'+dev.name);
-  }catch(e){ st('连接失败：'+e.message); }
+    st('已连接：'+(dev.name||'未命名设备'));
+  }catch(e){
+    ch=null;
+    st('连接失败，卡在「'+step+'」：'+em(e));
+  }
 };
 
 function bind(id,vid,arr){
