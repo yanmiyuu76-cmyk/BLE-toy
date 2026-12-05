@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>QCSW 控制</title>
+<style>
+:root{--bg:#faf8f5;--fg:#2b2622;--card:#fff;--line:#e4ded6;--acc:#c0563b;--mut:#7a7168}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1a18;--fg:#efe9e1;--card:#262321;--line:#3a3532;--acc:#e07a5f;--mut:#a39a90}}
+*{box-sizing:border-box}
+body{margin:0;padding:max(20px,env(safe-area-inset-top)) 18px max(20px,env(safe-area-inset-bottom));background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,"PingFang SC",sans-serif;max-width:560px;margin-inline:auto}
+h1{font-size:20px;margin:6px 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:12px;padding:12px 16px}
+button.main{background:var(--acc);color:#fff;border-color:var(--acc);width:100%}
+button.stop{background:#b3261e;color:#fff;border-color:#b3261e;width:100%;font-size:20px;padding:18px}
+.row{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.lv{font-size:28px;font-weight:600;color:var(--acc)}
+input[type=range]{width:100%;height:44px}
+select{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+#st{color:var(--mut);font-size:14px;margin:8px 0 0}
+.note{color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<h1>QCSW 控制 (・ω・)</h1>
+
+<div class="card">
+  <button class="main" id="conn">连接设备</button>
+  <p id="st">未连接。请用支持 Web Bluetooth 的浏览器（如 Bluefy）打开。</p>
+</div>
+
+<div class="card">
+  <div class="row"><b>通道 A</b><span class="lv" id="va">0</span></div>
+  <input type="range" id="a" min="0" max="5" value="0" step="1">
+</div>
+
+<div class="card">
+  <div class="row"><b>通道 B</b><span class="lv" id="vb">0</span></div>
+  <input type="range" id="b" min="0" max="5" value="0" step="1">
+</div>
+
+<div class="card">
+  <div class="row"><span>档位上限</span>
+    <select id="cap">
+      <option value="3">3</option><option value="5" selected>5</option>
+      <option value="7">7</option><option value="10">10</option>
+    </select>
+  </div>
+  <p class="note">每次从 0 开始，慢慢往上调。A / B 对应哪个功能，请自己试一下，我们是从日志里推出来的。</p>
+</div>
+
+<button class="stop" id="stop">全部停止</button>
+
+<script>
+// 协议（来自 sysdiagnose 日志）：
+// 服务 0x1000，写入特征 0x1001（Write Without Response），每帧 12 字节。
+// 通道 A 帧第 6 字节为 0xEC，通道 B 为 0xED，两个通道各 0–10 档，独立控制。
+const A=['2381bbabd2ec3b23bba33b90','2381bbabd2ec3f23bba33bec','2381bbabd2ec1723bba33b04',
+ '2381bbabd2ec0f23bba33bfc','2381bbabd2ec2723bba33bd4','2381bbabd2ec1f23bba33bcc',
+ '2381bbabd2ec7723bba33be4','2381bbabd2ec6f23bba33bdc','2381bbabd2ec8723bba33b34',
+ '2381bbabd2ec7f23bba33b2c','2381bbabd2ec5723bba33b44'];
+const B=['2381bbabd2ed2323bba33ba3','2381bbabd2ed4dc3bba33b01','2381bbabd2ed5723bba33bd7',
+ '2381bbabd2ed59c3bba33bcd','2381bbabd2ed6323bba33be3','2381bbabd2ed65c3bba33be9',
+ '2381bbabd2ed6f23bba33bdf','2381bbabd2ed71c3bba33b35','2381bbabd2ed7b23bba33b2b',
+ '2381bbabd2ed7dc3bba33b31','2381bbabd2ed8723bba33b47'];
+const hex=h=>Uint8Array.from(h.match(/../g).map(x=>parseInt(x,16)));
+const $=id=>document.getElementById(id);
+let ch=null, dev=null;
+const st=t=>$('st').textContent=t;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function send(h){
+  if(!ch){st('还没连接');return;}
+  try{
+    // 原 App 每次变化后重复发送约 4 次，间隔 200ms
+    for(let i=0;i<3;i++){ await ch.writeValueWithoutResponse(hex(h)); await sleep(200); }
+  }catch(e){ st('发送失败：'+e.message); }
+}
+async function stopAll(){
+  $('a').value=0;$('b').value=0;$('va').textContent=0;$('vb').textContent=0;
+  if(!ch) return;
+  try{
+    for(let i=0;i<2;i++){
+      await ch.writeValueWithoutResponse(hex(A[0])); await sleep(120);
+      await ch.writeValueWithoutResponse(hex(B[0])); await sleep(120);
+    }
+  }catch(e){ st('停止失败：'+e.message); }
+}
+
+$('conn').onclick=async()=>{
+  if(!navigator.bluetooth){st('这个浏览器不支持 Web Bluetooth，请换 Bluefy。');return;}
+  try{
+    dev=await navigator.bluetooth.requestDevice({
+      filters:[{namePrefix:'QCSW'}], optionalServices:[0x1000]});
+    dev.addEventListener('gattserverdisconnected',()=>{ch=null;st('已断开');});
+    const s=await dev.gatt.connect();
+    const svc=await s.getPrimaryService(0x1000);
+    ch=await svc.getCharacteristic(0x1001);
+    // 原 App 连接后会先订阅通知特征 0x1002
+    try{ const n=await svc.getCharacteristic(0x1002); await n.startNotifications(); }catch(e){}
+    await stopAll();
+    st('已连接：'+dev.name);
+  }catch(e){ st('连接失败：'+e.message); }
+};
+
+function bind(id,vid,arr){
+  const el=$(id);
+  el.oninput=()=>{ $(vid).textContent=el.value; };
+  el.onchange=()=>send(arr[+el.value]);
+}
+bind('a','va',A); bind('b','vb',B);
+$('cap').onchange=()=>{ $('a').max=$('b').max=$('cap').value; };
+$('stop').onclick=stopAll;
+</script>
+</body>
+</html>
